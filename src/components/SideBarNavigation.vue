@@ -17,6 +17,7 @@
           <v-list-item-title class="nav-row">
             <span class="nav-title-label">{{ child.value }}</span>
             <span class="nav-count">{{ child.count }}</span>
+            <v-icon v-if="child.hasChildren" size="18" class="nav-toggle-icon">mdi-chevron-right</v-icon>
           </v-list-item-title>
         </v-list-item>
 
@@ -156,6 +157,10 @@ export default defineComponent({
   text-overflow: ellipsis;
   white-space: nowrap;
   cursor: pointer;
+}
+.item-title .nav-title-label {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .nav-count {
   flex: 0 0 auto;

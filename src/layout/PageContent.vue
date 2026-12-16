@@ -9,7 +9,7 @@
               <a v-else href="#" class="category-trail__link" @click.prevent="showAllProducts">All products</a>
               <template v-if="localSearchQuery">
                 <v-icon size="14" class="category-trail__sep">mdi-chevron-right</v-icon>
-                <a v-if="categoryTrail.length" href="#" class="category-trail__link" @click.prevent="clearCategory">Search “{{ localSearchQuery }}”</a>
+                <a v-if="categoryTrail.length" href="#" class="category-trail__link" @click.prevent="clearCategory()">Search “{{ localSearchQuery }}”</a>
                 <span v-else class="category-trail__current">Search “{{ localSearchQuery }}”</span>
               </template>
               <template v-for="(node, index) in categoryTrail" :key="node.filter">
@@ -62,8 +62,8 @@
           <v-navigation-drawer v-if="facets && facets.length > 0" :key="facetsRenderKey" :width="290"
             :mobile-breakpoint="768" class="filters drawer" v-model="isSidebar"
             :class="{ open: !isSidebar, 'filters--stale': isFacetsLoading }" :style="drawerStyle">
-            <v-list-item class="filter" :data-filter-type="facet.type" v-for="facet in facets" :key="facet.id">
-              <div v-if="(facet.type === 'slider' || facet.type === 'histogram' || facet.type === 'date_histogram' || facet.type === 'rangeInput') && facet.count !=0">
+            <v-list-item class="filter" :data-filter-type="facet.type" v-for="facet in visibleFacets" :key="facet.id">
+              <div v-if="(facet.type === 'slider' || facet.type === 'histogram' || facet.type === 'date_histogram' || facet.type === 'rangeInput')">
                 <h4 class="facet-title">{{ facet.name }}</h4>
                 <RangeInput
                   v-if="facet.type == 'rangeInput'"
@@ -87,7 +87,7 @@
                   @date-change="handleDateHistogramChange"
                 />
               </div>
-              <h4 v-if="!(facet.type === 'slider' || facet.type === 'histogram'|| facet.type === 'date_histogram' || facet.type === 'rangeInput')"
+              <h4 v-if="!(facet.type === 'slider' || facet.type === 'histogram'|| facet.type === 'date_histogram' || facet.type === 'rangeInput') && !(facet.type === 'navigation' && sidebarNavigation?.parentIdx >= 0)"
                 class="facet-title"
               >
                 {{ facet.name }}
@@ -99,8 +99,14 @@
               <div v-if="facet.type === 'colorPicker'">
                 <color-picker :facet="facet" :selectedColors="selectedFilters" @colorSelected="handleColorSelection" />
               </div>
-              <div v-if="facet.type === 'navigation'">
-                <SideBarNavigation :item="facet" :parentName="facet.name" @onFilter="handleNavigationSelection" />
+              <div v-if="facet.type === 'navigation' && sidebarNavigation">
+                <div v-if="sidebarNavigation.parentIdx >= 0" class="nav-drill">
+                  <a href="#" class="nav-drill__back" @click.prevent="navigateUp(sidebarNavigation.parentIdx)">
+                    <v-icon size="16">mdi-chevron-left</v-icon>{{ sidebarNavigation.backLabel }}
+                  </a>
+                  <div class="nav-drill__title">{{ sidebarNavigation.title }}</div>
+                </div>
+                <SideBarNavigation :item="sidebarNavigation.facet" :parentName="facet.name" @onFilter="stageNavigation" />
               </div>
               <div v-if="facet.type === 'search'" class="mb-2">
                 <SearchFacet :facet="facet" :resetAll="resetAll" :activeValue="searchFacetValue(facet)"
@@ -323,9 +329,14 @@ export default {
       currentPage: 1,
       isSidebar: false,
       requestVersion: 0,
+      // fc of the last response, sent back so the facets do not jump on filter clicks
+      dynamicFacetCategory: null,
+      dynamicFacetCategoryQuery: null,
       isWatchDisabled: false,
       appliedFiltersKey: '',
       applyFiltersNow: false,
+      // breadcrumb follows the results, not the staged selection
+      appliedNavigation: null,
       drawerMaxHeight: null,
       previewTotal: null,
       facetsRenderKey: 0,
@@ -360,23 +371,35 @@ export default {
     navigationFacet() {
       return this.facets.find(facet => facet.type === 'navigation') || null;
     },
+    // range facets without hits render nothing, so skip the empty list item
+    visibleFacets() {
+      const rangeTypes = ['slider', 'histogram', 'date_histogram', 'rangeInput'];
+      return this.facets.filter(facet => !(rangeTypes.includes(facet.type) && facet.count == 0));
+    },
     // path of the selected category (top down) for the breadcrumb above the results
     categoryTrail() {
+      return this.trailOf(this.appliedNavigation);
+    },
+    // includes a selection staged in "apply" mode
+    stagedTrail() {
+      return this.trailOf(this.navigationFacet);
+    },
+    // drill-down: one level below the selected category; on a leaf the siblings stay visible
+    sidebarNavigation() {
+      if (!this.navigationFacet) return null;
       const childrenOf = node => node?.children?.values || [];
-      const onPath = node => node.selected === true || node.tempSelected === true;
-      let level = this.navigationFacet?.values || [];
-      // a single shop root (e.g. "LiveDE") is not shown, like in the category menu
-      while (level.length === 1 && childrenOf(level[0]).length && !level[0].selected) {
-        level = childrenOf(level[0]);
-      }
-      const trail = [];
-      let node = level.find(onPath);
-      while (node) {
-        trail.push(node);
-        if (node.selected) break;
-        node = childrenOf(node).find(onPath);
-      }
-      return trail;
+      const trail = this.stagedTrail;
+      let parentIdx = trail.length - 1;
+      if (parentIdx >= 0 && !childrenOf(trail[parentIdx]).length) parentIdx--;
+      const values = parentIdx >= 0
+        ? childrenOf(trail[parentIdx])
+        : this.withoutSingleRoot(this.navigationFacet).values || [];
+      return {
+        parentIdx,
+        title: parentIdx >= 0 ? trail[parentIdx].value : '',
+        backLabel: parentIdx > 0 ? trail[parentIdx - 1].value : 'All categories',
+        facet: { ...this.navigationFacet, values: values.map(value => ({ ...value, hasChildren: childrenOf(value).length > 0, children: null })) }
+      };
     },
     ...mapState(['requestId', 'userId', 'sessionId', 'searchQuery', 'pagingMode', 'filterMode']),
     ...mapGetters(['isProductsLoading', 'isFacetsLoading']),
@@ -735,8 +758,33 @@ export default {
         this.chipsValues.push({ [facet.name]: selectedValue ? selectedValue.value : filter, filter });
       }
     },
-    handleNavigationSelection(event) {
-      this.applyFiltersNow = true;
+    trailOf(facet) {
+      const childrenOf = node => node?.children?.values || [];
+      const onPath = node => node.selected === true || node.tempSelected === true;
+      const level = this.withoutSingleRoot(facet).values || [];
+      const trail = [];
+      let node = level.find(onPath);
+      while (node) {
+        trail.push(node);
+        if (node.selected) break;
+        node = childrenOf(node).find(onPath);
+      }
+      return trail;
+    },
+    // a single shop root (e.g. "LiveDE") is skipped, like in the category menu
+    withoutSingleRoot(facet) {
+      let values = facet?.values || [];
+      while (values.length === 1 && values[0].children?.values?.length && !values[0].selected) {
+        values = values[0].children.values;
+      }
+      return values === (facet?.values || []) ? facet : { ...facet, values };
+    },
+    // in "apply" mode only the facets refresh, the products change on "Apply"
+    stageNavigation(event) {
+      this.handleNavigationSelection(event, true);
+    },
+    handleNavigationSelection(event, stage = false) {
+      this.applyFiltersNow = !(stage && this.filterMode === 'apply');
       const newFilter = event.filter;
       const filterPrefix = newFilter.split('=')[0];
       const existingIndex = this.selectedFilters.findIndex(f => f.startsWith(filterPrefix));
@@ -760,19 +808,25 @@ export default {
       }
       this.selectedFilters = [...this.selectedFilters];
     },
-    selectCategory(index) {
-      const trail = this.categoryTrail;
+    navigateUp(parentIdx) {
+      if (parentIdx > 0) this.selectCategory(parentIdx - 1, true);
+      else this.clearCategory(true);
+    },
+    selectCategory(index, stage = false) {
+      const trail = stage ? this.stagedTrail : this.categoryTrail;
       const fullPath = [this.navigationFacet.name, ...trail.slice(0, index).map(node => node.value)].join(' : ');
-      this.handleNavigationSelection({ ...trail[index], fullPath });
+      this.handleNavigationSelection({ ...trail[index], fullPath }, stage);
     },
     // "All products" drops the query (which also drops the filters) or, without one, the category
     showAllProducts() {
       if (this.localSearchQuery) this.clearSearchQuery();
       else this.clearCategory();
     },
-    clearCategory() {
-      const prefix = this.categoryTrail[0].filter.split('=')[0] + '=';
-      this.applyFiltersNow = true;
+    clearCategory(stage = false) {
+      const first = this.stagedTrail[0] || this.categoryTrail[0];
+      if (!first) return;
+      const prefix = first.filter.split('=')[0] + '=';
+      this.applyFiltersNow = !(stage && this.filterMode === 'apply');
       this.selectedFilters = this.selectedFilters.filter(filter => !filter.startsWith(prefix));
       this.chipsValues = this.chipsValues.filter(chip => !(chip.filter || '').startsWith(prefix));
     },
@@ -852,10 +906,35 @@ export default {
       }
       facet.minPrice  = facet.minRange;
       facet.maxPrice  = facet.maxRange;
+      if (facet.type === 'slider') {
+        this.alignSliderToStep(facet);
+      }
       if(facet.minPrice===facet.maxPrice)
           facet.isSliderDisabled = true;
         else
           facet.isSliderDisabled = false;
+    },
+    // with step 1 and a range like 19.78 - 424.01 the handle never reaches the max and filters out
+    // the upper end: pick a step that fits the range and widen the track to the step grid
+    alignSliderToStep(facet) {
+      const range = facet.maxRange - facet.minRange;
+      // a single value stays as is, the slider is shown disabled
+      if (facet.minRange == null || facet.maxRange == null || !(range > 0)) {
+        return;
+      }
+      // 100 - 1000 steps; not below 1e-6, Vuetify cannot count the decimals of "1e-7"
+      const exponent = Math.max(-6, Math.floor(Math.log10(range)) - 2);
+      const decimals = Math.max(0, -exponent);
+      const step = Number(Math.pow(10, exponent).toFixed(decimals));
+      const toStep = value => Number(value.toFixed(decimals));
+      // 39.8 / 0.1 = 397.99999999999994 would floor to 39.7
+      const stepsOf = value => Number((value / step).toFixed(6));
+      facet.sliderStep = step;
+      facet.minPrice = toStep(Math.floor(stepsOf(facet.minRange)) * step);
+      facet.maxPrice = toStep(Math.ceil(stepsOf(facet.maxRange)) * step);
+      if (facet.minValue == null || facet.maxValue == null) {
+        facet.sliderValues = [facet.minPrice, facet.maxPrice];
+      }
     },
     handleDateHistogramChange(filter) {
       // filter.sliderValues sind Millisekunden -> für die Query nach ISO zurück.
@@ -956,10 +1035,21 @@ export default {
         return prepared;
       });
     },
+    // a new search term chooses its category anew
+    dynamicFacetCategoryParam() {
+      if (this.dynamicFacetCategory && this.dynamicFacetCategoryQuery === this.searchQuery) {
+        return `fc=${encodeURIComponent(this.dynamicFacetCategory)}`;
+      }
+      return null;
+    },
     buildSearchUrl({ tracking = true } = {}) {
       const queryParameters = [];
       if (this.searchQuery) {
         queryParameters.push(`q=${this.searchQuery}`);
+      }
+      const fc = this.dynamicFacetCategoryParam();
+      if (fc) {
+        queryParameters.push(fc);
       }
       if (tracking) {
         if (this.userId) queryParameters.push(`userId=${this.userId}`);
@@ -1077,6 +1167,10 @@ export default {
       if (this.searchQuery) {
         queryParameters.push(`q=${this.searchQuery}`);
       }
+      const fc = this.dynamicFacetCategoryParam();
+      if (fc) {
+        queryParameters.push(fc);
+      }
       if (this.userId) {
         queryParameters.push(`userId=${this.userId}`);
       }
@@ -1171,6 +1265,9 @@ export default {
             this.facetsRenderKey++;
           }
           this.facets = this.prepareFacets(response.data.result[this.config.resultSetId].facets);
+          this.dynamicFacetCategory = response.data.result[this.config.resultSetId].context?.fc || null;
+          this.dynamicFacetCategoryQuery = requestQuery;
+          this.appliedNavigation = this.navigationFacet;
           // QSC omits the sort block when category facets (facetCategoryConfig) apply: keep the known sorts then
           const responseSorts = response.data.result[this.config.resultSetId].sort?.sort;
           if (responseSorts?.length) this.sorts = responseSorts;
@@ -1433,6 +1530,34 @@ export default {
   border: 1px solid var(--qs-border) !important;
   border-radius: var(--qs-radius);
   box-shadow: none !important;
+}
+.nav-drill {
+  margin: 0 0 8px;
+  padding: 6px 10px 10px;
+  border-radius: 10px;
+  background: rgba(var(--v-theme-primary), 0.06);
+}
+.nav-drill__back {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: -4px;
+  padding: 2px 4px;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  color: rgb(var(--v-theme-primary));
+  text-decoration: none;
+}
+.nav-drill__back:hover {
+  background: rgba(var(--v-theme-primary), 0.1);
+}
+.nav-drill__title {
+  margin-top: 4px;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
 }
 .drawer .v-navigation-drawer__content {
   padding: 2px 0;

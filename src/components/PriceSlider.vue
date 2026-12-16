@@ -36,7 +36,7 @@
         v-model="localSliderValues"
         :max="localSliderFacet.maxPrice"
         :min="localSliderFacet.minPrice"
-        :step="1"
+        :step="localSliderFacet.sliderStep || 1"
         class="price-slider"
         :disabled="localSliderFacet.isSliderDisabled"
         hide-details
