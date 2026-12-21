@@ -13,7 +13,7 @@
       <sortiment-navigation
         v-if="currentConfig?.sortimentUrl && display.width._object.width >= 960"
         :url="currentConfig?.sortimentUrl"
-        @handleFilter="haldleNavFilter($event)"
+        @handleFilter="handleNavFilter($event)"
         @prefetch="$emit('onPrefetch', $event)"
       />
 
@@ -353,7 +353,7 @@ export default {
         this.setSearchQuery(this.localSearchQuery);
       this.suggests = [];
     },
-    haldleNavFilter(filter) {
+    handleNavFilter(filter) {
       this.navFilter=true;
       this.$emit("onFilter", filter);
     },

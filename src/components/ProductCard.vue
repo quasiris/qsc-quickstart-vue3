@@ -83,7 +83,7 @@
         this.$emit("open", this.product);
       },
       onImageError(event) {
-        event.target.src = '/brand/no-image-icon.png'; 
+        event.target.src = '/brand/no-image-icon.png';
       }
     },
   };
