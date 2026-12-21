@@ -28,7 +28,7 @@
             class="sortiment-main__item category-item"
             :class="{ 'is-active': activeMain === category }"
             :data-category-value="category.name"
-            @mouseenter="selectMain(category)"
+            @mouseenter="selectMain(category); schedulePrefetch(category)"
             @click="goToCategory(category, [])"
           >
             <span class="sortiment-main__name">{{ category.name }}</span>
@@ -51,7 +51,7 @@
               class="sortiment-row category-item"
               :class="{ 'is-active': activeSub === group }"
               :data-category-value="group.name"
-              @mouseenter="activeSub = group"
+              @mouseenter="activeSub = group; schedulePrefetch(group)"
               @click="goToCategory(group, [activeMain.name])"
             >
               <span class="sortiment-row__name">{{ group.name }}</span>
@@ -75,6 +75,7 @@
               :key="leaf.id"
               class="sortiment-row category-item"
               :data-category-value="leaf.name"
+              @mouseenter="schedulePrefetch(leaf)"
               @click="goToCategory(leaf, [activeMain.name, activeSub.name])"
             >
               <span class="sortiment-row__name">{{ leaf.name }}</span>
@@ -106,6 +107,7 @@ export default {
     const activeSub = ref(null);
     let openTimer = null;
     let closeTimer = null;
+    let prefetchTimer = null;
 
     const fetchCategories = async () => {
       try {
@@ -132,6 +134,12 @@ export default {
     const clearTimers = () => {
       clearTimeout(openTimer);
       clearTimeout(closeTimer);
+      clearTimeout(prefetchTimer);
+    };
+    const schedulePrefetch = (category) => {
+      clearTimeout(prefetchTimer);
+      if (!category?.filter) return;
+      prefetchTimer = setTimeout(() => proxy.$emit("prefetch", category.filter), 150);
     };
     const show = () => {
       clearTimers();
@@ -179,6 +187,7 @@ export default {
       toggle,
       close,
       goToCategory,
+      schedulePrefetch,
       formatCount,
     };
   }

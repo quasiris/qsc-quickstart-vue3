@@ -18,12 +18,14 @@
       </template>
 
       <template v-else>
-        <AppBar :config="config" @onSearch="performSearch1" @onFilter="handleNavFilters" />
+        <!-- new object per hover, so the watcher fires again for the same category -->
+        <AppBar :config="config" @onSearch="performSearch1" @onFilter="handleNavFilters" @onPrefetch="prefetchFilter = { filter: $event }" />
 
         <router-view
           @onFilter="clearFilters"
           :bottomFilter="Filters"
           :filter="navFilter"
+          :prefetchFilter="prefetchFilter"
           :config="config"
           :triggerSearch="triggerSearch"
         />
@@ -39,13 +41,19 @@
 import AppBar from "@/components/AppBar.vue";
 import Footer from "@/components/Footer.vue";
 import BottomSheet from "@/components/BottomSheet.vue";
-import localConfigs from "@/../config.json";
+import bundledConfigs from "@/../config.json";
 import { mapState, mapActions } from 'vuex';
 import {
   fetchRemoteConfig,
   resolveLocalConfig,
   isRemoteRoute
 } from '@/services/configLoader';
+
+// Dev server only: untracked config.local.json for configs that must not ship.
+const localOnly = process.env.NODE_ENV === 'development'
+  ? require.context('@/..', false, /^\.\/config\.local\.json$/)
+  : null;
+const localConfigs = [...bundledConfigs, ...(localOnly ? localOnly.keys().flatMap(localOnly) : [])];
 
 export default {
   name: "qsc-index",
@@ -60,6 +68,7 @@ export default {
       configLoading: false,
       configError: null,
       navFilter: {},
+      prefetchFilter: null,
       Filters: false,
       triggerSearch: false,
     };

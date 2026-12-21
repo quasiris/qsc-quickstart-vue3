@@ -43,3 +43,8 @@ export async function keepInPlace(anchor, change) {
   }
   if (delta) window.scrollBy(0, delta);
 }
+
+// CDN transform URL ".../format=auto/<original>" -> original
+export function imageSrc(url) {
+  return url.replace(/^.*?format=auto\//, '');
+}
