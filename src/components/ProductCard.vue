@@ -1,5 +1,6 @@
 <template>
-    <div v-if="templateExists" class="dynamic-card v-card" :class="{ 'is-list': viewMode === 'list' }">
+    <div v-if="templateExists" class="dynamic-card v-card" :class="{ 'is-list': viewMode === 'list' }"
+      @click.capture="onCardClick">
       <DynamicTemplate
         :product="product.origin || {}"
         :document="product.document || {}"
@@ -7,7 +8,7 @@
       />
     </div>
     <div v-else class="dynamic-card v-card product" :class="{ 'is-list': viewMode === 'list' }"
-      :data-product-id="product.id">
+      :data-product-id="product.id" @click.capture="onCardClick">
       <a
         class="qs-card"
         :href="product.document.url"
@@ -17,7 +18,7 @@
         <div class="qs-card__media">
           <img
             v-if="product.document && config.document.image && product.document.image"
-            :src="product.document.image.replace(/^.*?format=auto\//, '')"
+            :src="imageSrc(product.document.image)"
             :alt="product.document.name"
             loading="lazy"
             @error="onImageError"
@@ -33,10 +34,12 @@
   
   <script>
   import DynamicTemplate from "@/components/DynamicTemplate.vue";
+  import { imageSrc } from "@/utils";
 
   export default {
     name: "ProductCard",
     components: {DynamicTemplate},
+    emits: ["open"],
 
   data() {
     return {
@@ -69,13 +72,18 @@
             this.HtmlTemplate = await this.convertJsonToHtml();
     },
     methods: {
+      imageSrc,
       async  convertJsonToHtml() {
         let template = this.config.document?.template || this.config.template
         // Convert escaped newlines to actual newlines
         return template.replace(/\\n/g, '\n');
       },
+      onCardClick(event) {
+        event.preventDefault();
+        this.$emit("open", this.product);
+      },
       onImageError(event) {
-        event.target.src = '/brand/no-image-icon.png'; 
+        event.target.src = '/brand/no-image-icon.png';
       }
     },
   };

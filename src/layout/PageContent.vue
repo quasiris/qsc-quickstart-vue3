@@ -240,7 +240,7 @@
                             <v-skeleton-loader v-if="showProductSkeleton" class="product-skeleton"
                               type="image, article"></v-skeleton-loader>
                             <ProductCard v-else :product="product" :config="config"
-                              :viewMode="viewMode" />
+                              :viewMode="viewMode" @open="detailProduct = $event" />
                           </v-col>
                         </v-row>
                         <template v-slot:footer>
@@ -281,6 +281,17 @@
         </div>
       </v-col>
     </v-row>
+    <ProductDetails :product="detailProduct" :hasPrev="detailIndex > 0"
+      :hasNext="detailIndex >= 0 && detailIndex < products.length - 1"
+      @prev="detailProduct = products[detailIndex - 1]" @next="detailProduct = products[detailIndex + 1]"
+      @close="detailProduct = null" />
+    <v-fade-transition>
+      <button v-if="showBackToTop" type="button" class="back-to-top"
+        aria-label="Back to top" data-track-id="backToTop" @click="scrollToTop">
+        <v-icon icon="mdi-arrow-up" size="20"></v-icon>
+        <span>Top</span>
+      </button>
+    </v-fade-transition>
   </div>
 </template>
 <script>
@@ -291,6 +302,7 @@ import HistogramSlider from "@/components/HistogramSlider.vue";
 import DateHistogramSlider from "@/components/DateHistogramSlider.vue";
 import SideBarNavigation from "@/components/SideBarNavigation.vue";
 import ProductCard from "@/components/ProductCard.vue";
+import ProductDetails from "@/components/ProductDetails.vue";
 import PriceSlider from "@/components/PriceSlider.vue";
 import ColorPicker from "@/components/ColorPicker.vue";
 import DatePicker from "@/components/DatePicker.vue";
@@ -301,11 +313,18 @@ import CategorySelectFacet from "@/components/CategorySelectFacet.vue";
 import {mapGetters, mapState, mapActions } from 'vuex';
 import { useDisplay } from 'vuetify'
 import axios from "axios";
+
+const PREFETCH_TTL = 30000;
+// QSC tracks every search without it.
+const NO_TRACKING = 'tracking=notracking';
+
 export default {
-  components: {HistogramSlider,DateHistogramSlider,ColorPicker,DatePicker,PriceSlider,ProductCard,RangeInput,SideBarNavigation,SubFacet,SearchFacet,CategorySelectFacet},
+  components: {HistogramSlider,DateHistogramSlider,ColorPicker,DatePicker,PriceSlider,ProductCard,ProductDetails,RangeInput,SideBarNavigation,SubFacet,SearchFacet,CategorySelectFacet},
   data() {
     return {
       localSearchQuery: "",
+      detailProduct: null,
+      showBackToTop: false,
       products: [],
       totalproducts: "",
       responseTime: "",
@@ -357,6 +376,7 @@ export default {
   props: {
     config: { type: Object, required: true },
     filter: { type: Object },
+    prefetchFilter: { type: Object },
     bottomFilter: { type: Boolean },
     triggerSearch: {
       type: Boolean,
@@ -368,6 +388,9 @@ export default {
     return { display }
   },
   computed: {
+    detailIndex() {
+      return this.detailProduct ? this.products.indexOf(this.detailProduct) : -1;
+    },
     navigationFacet() {
       return this.facets.find(facet => facet.type === 'navigation') || null;
     },
@@ -401,7 +424,7 @@ export default {
         facet: { ...this.navigationFacet, values: values.map(value => ({ ...value, hasChildren: childrenOf(value).length > 0, children: null })) }
       };
     },
-    ...mapState(['requestId', 'userId', 'sessionId', 'searchQuery', 'pagingMode', 'filterMode']),
+    ...mapState(['requestId', 'userId', 'sessionId', 'searchQuery', 'pagingMode', 'filterMode', 'cacheMode']),
     ...mapGetters(['isProductsLoading', 'isFacetsLoading']),
     // Facet selections are collected and only searched on "Apply filters".
     hasPendingFilters() {
@@ -416,6 +439,7 @@ export default {
     },
   },
   created() {
+    this.prefetchedSearches = new Map();
     window.addEventListener("scroll", this.handleScroll, { passive: true });
     window.addEventListener("resize", this.handleScroll);
     const localUrl = getBasePath(this.config, this.$route);
@@ -473,6 +497,9 @@ export default {
     triggerSearch() {
       this.fetchProducts();
     },
+    prefetchFilter(value) {
+      this.prefetchCategory(value?.filter);
+    },
     bottomFilter(newVal) {
       if (newVal) {
         if (this.selectedFilters.length > 0)
@@ -518,6 +545,10 @@ export default {
     },
     pagingMode() {
       this.currentPage = 1;
+      this.startProductsLoading();
+      this.fetchProducts();
+    },
+    cacheMode() {
       this.startProductsLoading();
       this.fetchProducts();
     },
@@ -1036,32 +1067,83 @@ export default {
       });
     },
     // a new search term chooses its category anew
-    dynamicFacetCategoryParam() {
-      if (this.dynamicFacetCategory && this.dynamicFacetCategoryQuery === this.searchQuery) {
+    dynamicFacetCategoryParam(query = this.searchQuery) {
+      if (this.dynamicFacetCategory && this.dynamicFacetCategoryQuery === query) {
         return `fc=${encodeURIComponent(this.dynamicFacetCategory)}`;
       }
       return null;
     },
-    buildSearchUrl({ tracking = true } = {}) {
+    // QSC reads only the first ctrl parameter.
+    searchBaseUrl(ctrl = []) {
+      const url = new URL(this.config.baseurl, window.location.href);
+      const values = (url.searchParams.get('ctrl') || '').split(',')
+        .map(value => value.trim())
+        .filter(value => value && value !== 'noCache');
+      values.push(...ctrl);
+      if (this.cacheMode === 'nocache') values.push('noCache');
+      url.searchParams.delete('ctrl');
+      if (values.length) url.searchParams.set('ctrl', values.join(','));
+      return url.toString();
+    },
+    // Prefetches are matched by this exact URL.
+    productsUrl({ query, filters, ctrl = [], page, rows = this.selectedRow, tracking = true }) {
       const queryParameters = [];
-      if (this.searchQuery) {
-        queryParameters.push(`q=${this.searchQuery}`);
-      }
-      const fc = this.dynamicFacetCategoryParam();
-      if (fc) {
-        queryParameters.push(fc);
-      }
+      if (query) queryParameters.push(`q=${query}`);
+      const fc = this.dynamicFacetCategoryParam(query);
+      if (fc) queryParameters.push(fc);
       if (tracking) {
         if (this.userId) queryParameters.push(`userId=${this.userId}`);
         if (this.sessionId) queryParameters.push(`sessionId=${this.sessionId}`);
         if (this.requestId) queryParameters.push(`requestId=${this.requestId}`);
+      } else {
+        queryParameters.push(NO_TRACKING);
       }
-      if (this.selectedFilters.length) {
-        queryParameters.push(this.selectedFilters.join("&"));
+      if (filters.length) queryParameters.push(filters.join("&"));
+      if (this.selectedSort && this.sorts.length > 0 && this.selectedSort !== this.sorts[0]?.id) {
+        queryParameters.push(`sort=${this.selectedSort}`);
       }
-      const apiUrl = this.config.baseurl;
+      if (rows) queryParameters.push(`rows=${rows}`);
+      if (page) queryParameters.push(`page=${page}`);
+      const apiUrl = this.searchBaseUrl(ctrl);
       const queryString = queryParameters.join("&");
       return apiUrl.includes("?") ? `${apiUrl}&${queryString}` : `${apiUrl}?${queryString}`;
+    },
+    searchRequest(url) {
+      const prefetched = this.prefetchedSearches.get(url);
+      this.prefetchedSearches.delete(url);
+      if (!prefetched || Date.now() - prefetched.time >= PREFETCH_TTL) return axios.get(url);
+      // The prefetch was untracked: show its response, send the real request for tracking.
+      const tracked = axios.get(url);
+      tracked.catch(() => {});
+      return prefetched.request.catch(() => tracked);
+    },
+    prefetchSearch(url) {
+      const now = Date.now();
+      for (const [key, entry] of this.prefetchedSearches) {
+        if (now - entry.time >= PREFETCH_TTL) this.prefetchedSearches.delete(key);
+      }
+      if (this.prefetchedSearches.has(url)) return;
+      const request = axios.get(`${url}&${NO_TRACKING}`);
+      request.catch(() => this.prefetchedSearches.delete(url));
+      this.prefetchedSearches.set(url, { request, time: now });
+    },
+    // Same URL as a category click: it clears q, so userModified only without a search term.
+    prefetchCategory(filter) {
+      if (!filter || this.cacheMode === 'nocache') return;
+      this.prefetchSearch(this.productsUrl({
+        query: '', filters: [filter], ctrl: this.searchQuery ? [] : ['userModified'], page: 1,
+      }));
+    },
+    // Same URL as loadMore. Also in nocache mode: the next page is almost always used.
+    prefetchNextPage() {
+      if (this.pagingMode !== 'infinite' || this.currentPage >= this.totalPages) return;
+      const ctrl = ['userModified'];
+      if (this.spellcheckDisabledQuery && this.spellcheckDisabledQuery === this.searchQuery) {
+        ctrl.push('spellcheckDisabled');
+      }
+      this.prefetchSearch(this.productsUrl({
+        query: this.searchQuery, filters: this.selectedFilters, ctrl, page: this.currentPage + 1,
+      }));
     },
     schedulePreview() {
       // Staged filters: refresh facet counts and the hit count in the background,
@@ -1074,8 +1156,10 @@ export default {
     fetchPreview() {
       const version = ++this.previewVersion;
       const key = this.filtersKey(this.selectedFilters);
-      const url = this.buildSearchUrl({ tracking: false });
-      axios.get(`${url}&rows=1`)
+      const url = this.productsUrl({
+        query: this.searchQuery, filters: this.selectedFilters, rows: 1, tracking: false,
+      });
+      axios.get(url)
         .then(response => {
           if (version !== this.previewVersion || key !== this.filtersKey(this.selectedFilters) || !this.hasPendingFilters) {
             return;
@@ -1121,6 +1205,7 @@ export default {
       if (this.scrollFrame) return;
       this.scrollFrame = requestAnimationFrame(() => {
         this.scrollFrame = null;
+        this.showBackToTop = window.scrollY > window.innerHeight * 1.5;
         const drawer = this.$el?.querySelector?.('.drawer');
         if (!drawer) return;
         const appBar = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--app-bar-h')) || 72;
@@ -1139,18 +1224,12 @@ export default {
         this.isLoadingMore = false;
       }
       const requestQuery = this.searchQuery;
-      const selectedFilters = this.selectedFilters.join("&");
       this.appliedFiltersKey = this.filtersKey(this.selectedFilters);
       this.previewVersion++;
       clearTimeout(this.previewTimer);
       clearTimeout(this.applyTimer);
       this.previewTotal = null;
       this.previewLoading = false;
-
-      const selectedRow = this.selectedRow;
-      const apiUrl = this.config.baseurl;
-
-      const queryParameters = [];
 
       const ctrl = [];
       if (this.isNewQuery) {
@@ -1161,46 +1240,10 @@ export default {
       if (spellcheckDisabled) {
         ctrl.push('spellcheckDisabled');
       }
-      if (ctrl.length) {
-        queryParameters.push(`ctrl=${ctrl.join(',')}`);
-      }
-      if (this.searchQuery) {
-        queryParameters.push(`q=${this.searchQuery}`);
-      }
-      const fc = this.dynamicFacetCategoryParam();
-      if (fc) {
-        queryParameters.push(fc);
-      }
-      if (this.userId) {
-        queryParameters.push(`userId=${this.userId}`);
-      }
-      if (this.sessionId) {
-        queryParameters.push(`sessionId=${this.sessionId}`);
-      }
-      if (this.requestId) {
-        queryParameters.push(`requestId=${this.requestId}`);
-      }
-      if (selectedFilters) {
-        queryParameters.push(selectedFilters);
-      }
-
-      if (this.selectedSort && this.sorts.length > 0 && this.selectedSort !== this.sorts[0]?.id) {
-        queryParameters.push(`sort=${this.selectedSort}`);
-      }
-
-      if (selectedRow) {
-        queryParameters.push(`rows=${selectedRow}`);
-      }
-      if (this.currentPage) {
-        queryParameters.push(`page=${this.currentPage}`);
-      }
-      //queryParameters.push("ctrl=loadMoreFacets");
-      const queryString = queryParameters.join("&");
-      const apiUrlWithQuery = apiUrl.includes("?")
-        ? `${apiUrl}&${queryString}`
-        : `${apiUrl}?${queryString}`;
-      axios
-        .get(apiUrlWithQuery)
+      const apiUrlWithQuery = this.productsUrl({
+        query: this.searchQuery, filters: this.selectedFilters, ctrl, page: this.currentPage,
+      });
+      this.searchRequest(apiUrlWithQuery)
         .then(response => {
           if (requestVersion !== this.requestVersion) {
             return;
@@ -1253,6 +1296,7 @@ export default {
             this.totalproducts = response.data.result[this.config.resultSetId].total;
             this.totalPages = response.data.result[this.config.resultSetId].paging.pageCount;
             this.isLoadingMore = false;
+            this.prefetchNextPage();
             this.$nextTick(this.checkLoadMoreVisible);
             return;
           }
@@ -1291,6 +1335,7 @@ export default {
 
           this.stopProductsLoading(); // Stop loading
           this.stopFacetsLoading();
+          this.prefetchNextPage();
         })
         .catch((error) => {
           if (requestVersion !== this.requestVersion) {
@@ -1793,6 +1838,37 @@ a {
   top: 0;
   width: 1px;
   height: 1px;
+}
+.back-to-top {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 16px 10px 12px;
+  border-radius: 999px;
+  background: rgb(var(--v-theme-primary));
+  color: rgb(var(--v-theme-on-primary));
+  font-size: 14px;
+  font-weight: 600;
+  box-shadow: 0 8px 20px -6px rgba(16, 24, 40, 0.35);
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+.back-to-top:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 12px 24px -8px rgba(16, 24, 40, 0.45);
+}
+.back-to-top:focus-visible {
+  outline: 2px solid rgb(var(--v-theme-primary));
+  outline-offset: 3px;
+}
+@media (max-width: 600px) {
+  .back-to-top {
+    right: 16px;
+    bottom: 16px;
+  }
 }
 .load-more__status {
   margin: 0;

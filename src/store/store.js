@@ -33,6 +33,8 @@ export default createStore({
     globalSheet: false, //  errror state
     pagingMode: readSetting('qsc-paging-mode', ['pages', 'infinite'], 'pages'),
     filterMode: readSetting('qsc-filter-mode', ['instant', 'apply'], 'instant'),
+    // nocache: QSC config changes show at once, searches are slower
+    cacheMode: readSetting('qsc-cache-mode', ['cache', 'nocache'], 'cache'),
   },
   mutations: {
     setSearchQuery(state, q) {
@@ -96,6 +98,10 @@ export default createStore({
       state.filterMode = mode;
       writeSetting('qsc-filter-mode', mode);
     },
+    setCacheMode(state, mode) {
+      state.cacheMode = mode;
+      writeSetting('qsc-cache-mode', mode);
+    },
   },
   actions: {
     initializeSession({ commit }) {
@@ -145,6 +151,9 @@ export default createStore({
     },
     setFilterMode({ commit }, mode) {
       commit('setFilterMode', mode);
+    },
+    setCacheMode({ commit }, mode) {
+      commit('setCacheMode', mode);
     },
     hideGlobalSheet({ commit }) {
       commit('setGlobalSheet', false); 

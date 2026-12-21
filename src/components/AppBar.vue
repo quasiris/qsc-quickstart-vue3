@@ -13,7 +13,8 @@
       <sortiment-navigation
         v-if="currentConfig?.sortimentUrl && display.width._object.width >= 960"
         :url="currentConfig?.sortimentUrl"
-        @handleFilter="haldleNavFilter($event)"
+        @handleFilter="handleNavFilter($event)"
+        @prefetch="$emit('onPrefetch', $event)"
       />
 
       <div class="search-wrapper">
@@ -100,6 +101,12 @@
               density="compact" variant="outlined" divided color="primary" class="filter-mode-toggle mb-4">
               <v-btn value="instant" prepend-icon="mdi-flash-outline" size="small">Instant</v-btn>
               <v-btn value="apply" prepend-icon="mdi-check" size="small">Apply button</v-btn>
+            </v-btn-toggle>
+            <div class="text-subtitle-2 mb-2">Cache</div>
+            <v-btn-toggle :model-value="cacheMode" @update:model-value="setCacheMode" mandatory
+              density="compact" variant="outlined" divided color="primary" class="cache-mode-toggle mb-4">
+              <v-btn value="cache" prepend-icon="mdi-lightning-bolt-outline" size="small">Cache</v-btn>
+              <v-btn value="nocache" prepend-icon="mdi-refresh" size="small">No cache</v-btn>
             </v-btn-toggle>
             <div class="text-subtitle-2 mb-3">Session</div>
             <v-form @submit.prevent="saveEmail">
@@ -204,7 +211,7 @@ export default {
     }
   },
   computed: {
-    ...mapState(['requestId','userId','sessionId','email','searchQuery','bottomSheet','pagingMode','filterMode']),
+    ...mapState(['requestId','userId','sessionId','email','searchQuery','bottomSheet','pagingMode','filterMode','cacheMode']),
     currentConfig() {
       return this.config || {};
     },
@@ -252,7 +259,7 @@ export default {
     window.removeEventListener("scroll", this.handleScroll);
   },
   methods: {
-    ...mapActions(['setPagingMode', 'setFilterMode', 'clearSession', 'setSearchQuery','stopBottomSheet','setUserEmail','startProductsLoading','startFacetsLoading','startProductsLoading','stopFacetsLoading','stopProductsLoading']),
+    ...mapActions(['setPagingMode', 'setFilterMode', 'setCacheMode', 'clearSession', 'setSearchQuery','stopBottomSheet','setUserEmail','startProductsLoading','startFacetsLoading','stopFacetsLoading','stopProductsLoading']),
     updateAppBarHeight() {
       document.documentElement.style.setProperty(
         "--app-bar-h",
@@ -346,7 +353,7 @@ export default {
         this.setSearchQuery(this.localSearchQuery);
       this.suggests = [];
     },
-    haldleNavFilter(filter) {
+    handleNavFilter(filter) {
       this.navFilter=true;
       this.$emit("onFilter", filter);
     },
